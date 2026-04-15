@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Wave: Unbreakable Edition</title>
+    <style>
+        :root {
+            --bg: #050508;
+            --cyan: #00f2ff;
+            --magenta: #ff0055;
+            --gold: #f1c40f;
+            --shield: #3498db;
+        }
+
+        body {
+            margin: 0; background: var(--bg); color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh;
+            touch-action: none;
+        }
+
+        #game-container { position: relative; border: 3px solid #1a1a1a; line-height: 0; }
+        canvas { display: block; background: #000; max-width: 100vw; max-height: 100vh; }
+
+        .ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; z-index: 10; background: rgba(0,0,0,0.85);
+            transition: opacity 0.5s; text-align: center;
+        }
+
+        #hud {
+            position: absolute; top: 20px; left: 20px; z-index: 5;
+            pointer-events: none;
+        }
+
+        .score-val { font-size: 32px; font-weight: bold; color: var(--cyan); text-shadow: 0 0 10px var(--cyan); }
+        
+        .btn {
+            background: transparent; border: 2px solid var(--cyan); color: var(--cyan);
+            padding: 15px 40px; font-size: 18px; cursor: pointer;
+            box-shadow: 0 0 15px var(--cyan); text-transform: uppercase; font-weight: bold;
+        }
+
+        .btn:hover { background: var(--cyan); color: black; }
+        .hidden { opacity: 0; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="hud">
+            <div id="current-score" class="score-val">0</div>
+            <div id="power-info" style="font-size: 14px; height: 20px;"></div>
+        </div>
+
+        <div id="screen-start" class="ui-layer">
+            <h1 style="color: var(--cyan); letter-spacing: 5px;">NEON WAVE</h1>
+            <p style="color: #666; margin-bottom: 20px;">RIMANI DENTRO I CONFINI</p>
+            <button class="btn" onclick="startGame()">AVVIA SISTEMA</button>
+        </div>
+
+        <div id="screen-gameover" class="ui-layer hidden">
+            <h2 style="color: var(--magenta);">
+                Game Over</h2>
+            <p id="final-score" style="font-size: 20px;"></p>
+            <button class="btn" onclick="startGame()">REBOOT</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 480; canvas.height = 700;
+
+        let score, gameSpeed, frameCount, gameState = 'MENU';
+        let player, enemies = [], powerups = [], particles = [];
+        let mouseX = canvas.width / 2;
+
+        class Player {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height - 80;
+                this.radius = 20; // Raggio per collisioni e confini
+                this.shield = false;
+                this.boost = false;
+            }
+
+            update() {
+                let targetX = mouseX;
+                let speed = this.boost ? 0.3 : 0.15;
+                
+                // Movimento fluido verso il cursore
+                this.x += (targetX - this.x) * speed;
+
+                // --- LOGICA DI CONTENIMENTO (IL MURO) ---
+                // Se la X della navicella è minore del suo raggio, bloccala a bordo sinistra
+                if (this.x < this.radius) {
+                    this.x = this.radius;
+                }
+                // Se la X supera la larghezza del canvas meno il raggio, bloccala a destra
+                if (this.x > canvas.width - this.radius) {
+                    this.x = canvas.width - this.radius;
+                }
+
+                // Scia di particelle
+                if (frameCount % 2 === 0) {
+                    particles.push(new Particle(this.x, this.y + 10, this.shield ? '#3498db' : '#00f2ff', 2));
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                if (this.shield) {
+                    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI*2);
+                    ctx.strokeStyle = '#3498db'; ctx.lineWidth = 2; ctx.stroke();
+                }
+
+                ctx.shadowBlur = 15; ctx.shadowColor = '#00f2ff';
+                ctx.fillStyle = '#00f2ff';
+                ctx.beginPath(); 
+                ctx.moveTo(0, -18); 
+                ctx.lineTo(18, 15); 
+                ctx.lineTo(-18, 15); 
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.w = Math.random() * 180 + 120; // Barre molto grandi
+                this.h = 25;
+                this.x = Math.random() * (canvas.width - this.w);
+                this.y = -50;
+            }
+            update() { this.y += 4 + gameSpeed; }
+            draw() {
+                ctx.shadowBlur = 10; ctx.shadowColor = '#ff0055';
+                ctx.fillStyle = '#ff0055';
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+            }
+        }
+
+        class PowerUp {
+            constructor() {
+                this.x = Math.random() * (canvas.width - 40) + 20;
+                this.y = -20;
+                const types = [
+                    {color: '#f1c40f', type: 'boost', label: 'VELOCITÀ ATTIVA'},
+                    {color: '#3498db', type: 'shield', label: 'SCUDO ATTIVO'},
+                    {color: '#2ecc71', type: 'point', label: 'DATA BONUS +500'}
+                ];
+                this.info = types[Math.floor(Math.random() * types.length)];
+            }
+            update() { this.y += 3; }
+            draw() {
+                ctx.shadowBlur = 15; ctx.shadowColor = this.info.color;
+                ctx.fillStyle = this.info.color;
+                ctx.beginPath(); ctx.arc(this.x, this.y, 10, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color, speedY) {
+                this.x = x; this.y = y; this.color = color;
+                this.vy = speedY; this.life = 1;
+            }
+            update() { this.y += this.vy; this.life -= 0.03; }
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, 3, 3);
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        function startGame() {
+            score = 0; gameSpeed = 1; frameCount = 0;
+            enemies = []; powerups = []; particles = [];
+            player = new Player();
+            gameState = 'PLAYING';
+            document.getElementById('screen-start').classList.add('hidden');
+            document.getElementById('screen-gameover').classList.add('hidden');
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+            frameCount++;
+            score++;
+            document.getElementById('current-score').innerText = score;
+            if (frameCount % 600 === 0) gameSpeed += 0.4;
+
+            player.update();
+
+            if (frameCount % 45 === 0) enemies.push(new Enemy());
+            if (frameCount % 400 === 0) powerups.push(new PowerUp());
+
+            enemies.forEach((e, i) => {
+                e.update();
+                if (e.y > canvas.height) enemies.splice(i, 1);
+                
+                // Collisione raffinata
+                if (player.x + 12 > e.x && player.x - 12 < e.x + e.w &&
+                    player.y + 12 > e.y && player.y - 12 < e.y + e.h) {
+                    if (player.shield) {
+                        player.shield = false; enemies.splice(i, 1);
+                    } else {
+                        gameState = 'GAMEOVER';
+                        document.getElementById('screen-gameover').classList.remove('hidden');
+                        document.getElementById('final-score').innerText = "DATA RECOVERED: " + score;
+                    }
+                }
+            });
+
+            powerups.forEach((p, i) => {
+                p.update();
+                if (Math.hypot(player.x - p.x, player.y - p.y) < 30) {
+                    applyPower(p.info);
+                    powerups.splice(i, 1);
+                }
+                if (p.y > canvas.height) powerups.splice(i, 1);
+            });
+
+            particles.forEach((p, i) => {
+                p.update();
+                if (p.life <= 0) particles.splice(i, 1);
+            });
+        }
+
+        function applyPower(info) {
+            const infoEl = document.getElementById('power-info');
+            infoEl.innerText = info.label;
+            infoEl.style.color = info.color;
+            if (info.type === 'shield') player.shield = true;
+            if (info.type === 'boost') {
+                player.boost = true;
+                setTimeout(() => { player.boost = false; }, 6000);
+            }
+            if (info.type === 'point') score += 500;
+            setTimeout(() => { infoEl.innerText = ""; }, 2500);
+        }
+
+        function draw() {
+            ctx.fillStyle = 'rgba(5, 5, 8, 0.4)'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            particles.forEach(p => p.draw());
+            enemies.forEach(e => e.draw());
+            powerups.forEach(p => p.draw());
+            if (gameState === 'PLAYING') player.draw();
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Supporto Mouse e Touch
+        function handleInput(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            mouseX = (clientX - rect.left) * (canvas.width / rect.width);
+        }
+
+        window.addEventListener('mousemove', handleInput);
+        window.addEventListener('touchmove', (e) => {
+            handleInput(e);
+            e.preventDefault();
+        }, { passive: false });
+
+        loop();
+    </script>
+</body>
+</html>

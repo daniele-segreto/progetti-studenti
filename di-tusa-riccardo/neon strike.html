@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Strike Mobile: Ultimate Edition</title>
+    <style>
+        :root {
+            --neon: #00ffcc;
+            --danger: #ff0055;
+            --gold: #f1c40f;
+        }
+
+        body { 
+            margin: 0; background: #000; color: var(--neon); 
+            font-family: 'Segoe UI', sans-serif; overflow: hidden; 
+            display: flex; align-items: center; justify-content: center; 
+            height: 100vh; touch-action: none;
+        }
+        
+        /* UI GIOCO */
+        #ui { position: absolute; top: 15px; left: 15px; pointer-events: none; z-index: 10; display: none; }
+        .stat-box { margin-bottom: 5px; }
+        .bar-bg { width: 150px; height: 6px; background: #222; border-radius: 3px; border: 1px solid #444; margin-top: 5px; }
+        #health-fill { width: 100%; height: 100%; background: var(--danger); transition: 0.2s; }
+        #powerup-status { font-size: 12px; color: var(--gold); font-weight: bold; margin-top: 5px; height: 15px; }
+
+        /* HOME MENU */
+        #main-menu {
+            position: absolute; width: 100%; height: 100%; 
+            background: radial-gradient(circle, #0a0a0a 0%, #000 100%);
+            display: flex; flex-direction: column; align-items: center; 
+            justify-content: center; z-index: 200; text-align: center;
+        }
+        .title { font-size: clamp(40px, 10vw, 70px); font-weight: 900; letter-spacing: 5px; text-shadow: 0 0 20px var(--neon); margin: 0; }
+        .controls { display: flex; gap: 15px; margin: 20px 0; color: #fff; font-size: 11px; }
+        .controls span { display: block; color: var(--neon); border: 1px solid var(--neon); padding: 4px 8px; margin-bottom: 5px; border-radius: 4px; }
+        
+        button { 
+            background: transparent; border: 2px solid var(--neon); color: var(--neon); 
+            padding: 12px 30px; font-size: 18px; font-weight: bold; cursor: pointer; 
+            transition: 0.3s; -webkit-tap-highlight-color: transparent;
+        }
+        button:hover { background: var(--neon); color: #000; box-shadow: 0 0 20px var(--neon); }
+
+        /* GAME OVER */
+        #game-over { 
+            position: absolute; display: none; flex-direction: column; 
+            align-items: center; background: rgba(0,0,0,0.95); padding: 30px; 
+            border: 2px solid var(--danger); z-index: 100; text-align: center;
+        }
+
+        canvas { background: #050505; display: block; max-width: 100%; max-height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div id="main-menu">
+        <h1 class="title">NEON STRIKE</h1>
+        <p style="color: #666; font-size: 12px;">TOUCH PER MUOVERE E SPARARE</p>
+        <div class="controls">
+            <div><span>WASD / TOUCH</span>MUOVI</div>
+            <div><span>M1 / TOUCH</span>SPARA</div>
+        </div>
+        <button id="start-btn">AVVIA SISTEMA</button>
+    </div>
+
+    <div id="ui">
+        <div class="stat-box">
+            <div id="health-bar-label" style="font-size: 9px;">SCAFO</div>
+            <div class="bar-bg"><div id="health-fill"></div></div>
+        </div>
+        <div style="font-size: 24px; font-weight: 900;" id="score-txt">0000</div>
+        <div id="powerup-status"></div>
+    </div>
+
+    <div id="game-over">
+        <h1 style="color:var(--danger); margin:0;">OFFLINE</h1>
+        <div id="final-score" style="font-size: 18px; margin: 10px 0;"></div>
+        <button onclick="location.reload()">RIAVVIA</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Adattamento schermo
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        let gameStarted = false;
+        let score = 0;
+        let health = 100;
+        let mousePos = { x: canvas.width/2, y: canvas.height/2 };
+        let isInputActive = false;
+        const keys = {};
+
+        // Mobile Controls
+        let touchStart = null;
+        let moveDir = { x: 0, y: 0 };
+
+        let timers = { rapidFire: 0, speed: 0, shield: 0 };
+        let fireCooldown = 0;
+
+        // Input PC
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+        window.addEventListener('mousedown', () => isInputActive = true);
+        window.addEventListener('mouseup', () => isInputActive = false);
+        canvas.addEventListener('mousemove', e => {
+            const r = canvas.getBoundingClientRect();
+            mousePos.x = e.clientX - r.left;
+            mousePos.y = e.clientY - r.top;
+        });
+
+        // Input Mobile (Touch)
+        canvas.addEventListener('touchstart', e => {
+            isInputActive = true;
+            const touch = e.touches[0];
+            const r = canvas.getBoundingClientRect();
+            touchStart = { x: touch.clientX, y: touch.clientY };
+            mousePos.x = touch.clientX - r.left;
+            mousePos.y = touch.clientY - r.top;
+        }, {passive: false});
+
+        canvas.addEventListener('touchmove', e => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const r = canvas.getBoundingClientRect();
+            
+            // Joystick virtuale per movimento
+            moveDir.x = (touch.clientX - touchStart.x) / 50;
+            moveDir.y = (touch.clientY - touchStart.y) / 50;
+            
+            // Limita il vettore di movimento
+            const mag = Math.hypot(moveDir.x, moveDir.y);
+            if(mag > 1) { moveDir.x /= mag; moveDir.y /= mag; }
+
+            mousePos.x = touch.clientX - r.left;
+            mousePos.y = touch.clientY - r.top;
+        }, {passive: false});
+
+        canvas.addEventListener('touchend', () => {
+            isInputActive = false;
+            moveDir = { x: 0, y: 0 };
+        });
+
+        document.getElementById('start-btn').onclick = () => {
+            document.getElementById('main-menu').style.display = 'none';
+            document.getElementById('ui').style.display = 'block';
+            gameStarted = true;
+        };
+
+        class Player {
+            constructor() {
+                this.x = canvas.width/2; this.y = canvas.height/2;
+                this.r = 15; this.baseSpeed = 5;
+            }
+            update() {
+                let speed = timers.speed > 0 ? this.baseSpeed * 1.8 : this.baseSpeed;
+                
+                // Movimento Tastiera
+                if(keys['KeyW']) this.y -= speed;
+                if(keys['KeyS']) this.y += speed;
+                if(keys['KeyA']) this.x -= speed;
+                if(keys['KeyD']) this.x += speed;
+
+                // Movimento Touch
+                this.x += moveDir.x * speed;
+                this.y += moveDir.y * speed;
+
+                // Limiti bordi
+                this.x = Math.max(this.r, Math.min(canvas.width - this.r, this.x));
+                this.y = Math.max(this.r, Math.min(canvas.height - this.r, this.y));
+                
+                Object.keys(timers).forEach(k => { if(timers[k] > 0) timers[k]--; });
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                if(timers.shield > 0) {
+                    ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI*2);
+                    ctx.strokeStyle = "#3498db"; ctx.lineWidth = 2; ctx.stroke();
+                }
+                ctx.rotate(Math.atan2(mousePos.y - this.y, mousePos.x - this.x));
+                ctx.beginPath(); ctx.moveTo(22, 0); ctx.lineTo(-10, -15); ctx.lineTo(-10, 15); ctx.closePath();
+                ctx.fillStyle = "#00ffcc"; ctx.shadowBlur = 15; ctx.shadowColor = "#00ffcc"; ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.r = 14;
+                const edge = Math.floor(Math.random() * 4);
+                if(edge === 0) { this.x = Math.random() * canvas.width; this.y = -30; }
+                else if(edge === 1) { this.x = canvas.width + 30; this.y = Math.random() * canvas.height; }
+                else if(edge === 2) { this.x = Math.random() * canvas.width; this.y = canvas.height + 30; }
+                else { this.x = -30; this.y = Math.random() * canvas.height; }
+                this.speed = 1.5 + (score / 10000);
+            }
+            update() {
+                let angle = Math.atan2(player.y - this.y, player.x - this.x);
+                this.x += Math.cos(angle) * this.speed;
+                this.y += Math.sin(angle) * this.speed;
+            }
+            draw() {
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI*2);
+                ctx.strokeStyle = "#ff0055"; ctx.lineWidth = 3; ctx.stroke();
+            }
+        }
+
+        class Bullet {
+            constructor(x, y, tx, ty) {
+                this.x = x; this.y = y;
+                let angle = Math.atan2(ty - y, tx - x);
+                this.vx = Math.cos(angle) * 15; this.vy = Math.sin(angle) * 15;
+            }
+            update() { this.x += this.vx; this.y += this.vy; }
+            draw() {
+                ctx.fillStyle = "#fff"; ctx.shadowBlur = 5; ctx.shadowColor = "#00ffcc";
+                ctx.fillRect(this.x-2, this.y-2, 4, 4); ctx.shadowBlur = 0;
+            }
+        }
+
+        class PowerUp {
+            constructor(x, y) {
+                this.x = x; this.y = y; this.r = 12;
+                const types = [
+                    { l: '+', c: '#2ecc71', t: 'heal' }, { l: '🔥', c: '#e67e22', t: 'fire' },
+                    { l: '⚡', c: '#f1c40f', t: 'speed' }, { l: '🛡️', c: '#3498db', t: 'shield' }
+                ];
+                this.info = types[Math.floor(Math.random() * types.length)];
+            }
+            draw() {
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI*2);
+                ctx.fillStyle = this.info.c; ctx.fill();
+                ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+                ctx.font = "bold 12px Arial"; ctx.fillText(this.info.l, this.x, this.y + 4);
+            }
+        }
+
+        const player = new Player();
+        const enemies = [];
+        const bullets = [];
+        const powerups = [];
+
+        function update() {
+            if(!gameStarted) return;
+            player.update();
+
+            if(fireCooldown > 0) fireCooldown--;
+            if(isInputActive && fireCooldown <= 0) {
+                bullets.push(new Bullet(player.x, player.y, mousePos.x, mousePos.y));
+                fireCooldown = timers.rapidFire > 0 ? 5 : 15;
+            }
+
+            if(Math.random() < 0.02) enemies.push(new Enemy());
+
+            bullets.forEach((b, bi) => {
+                b.update();
+                if(b.x < -10 || b.x > canvas.width+10 || b.y < -10 || b.y > canvas.height+10) bullets.splice(bi, 1);
+            });
+
+            enemies.forEach((e, ei) => {
+                e.update();
+                let dist = Math.hypot(e.x - player.x, e.y - player.y);
+                if(dist < e.r + player.r) {
+                    if(timers.shield > 0) { enemies.splice(ei, 1); score += 50; }
+                    else {
+                        health -= 0.5;
+                        document.getElementById('health-fill').style.width = health + "%";
+                        if(health <= 0) {
+                            gameStarted = false;
+                            document.getElementById('game-over').style.display = 'flex';
+                            document.getElementById('final-score').innerText = "SCORE: " + score;
+                        }
+                    }
+                }
+                bullets.forEach((b, bi) => {
+                    if(Math.hypot(e.x - b.x, e.y - b.y) < e.r) {
+                        if(Math.random() < 0.15) powerups.push(new PowerUp(e.x, e.y));
+                        enemies.splice(ei, 1); bullets.splice(bi, 1); score += 100;
+                    }
+                });
+            });
+
+            powerups.forEach((p, pi) => {
+                if(Math.hypot(p.x - player.x, p.y - player.y) < p.r + player.r) {
+                    if(p.info.t === 'heal') health = Math.min(100, health + 20);
+                    else timers[p.info.t === 'fire' ? 'rapidFire' : p.info.t] = 500;
+                    powerups.splice(pi, 1);
+                    document.getElementById('health-fill').style.width = health + "%";
+                }
+            });
+
+            document.getElementById('score-txt').innerText = score.toString().padStart(4, '0');
+        }
+
+        function draw() {
+            ctx.fillStyle = "rgba(5, 5, 5, 0.4)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if(!gameStarted) return;
+            player.draw();
+            enemies.forEach(e => e.draw());
+            bullets.forEach(b => b.draw());
+            powerups.forEach(p => p.draw());
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+        loop();
+    </script>
+</body>
+</html>

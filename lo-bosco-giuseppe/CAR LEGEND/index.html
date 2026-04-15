@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apex Velocity 4K: Infinite Traffic</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #050505; font-family: 'Inter', sans-serif; }
+        canvas { display: block; filter: contrast(1.1) brightness(1.1) saturate(1.2); }
+        
+        #ui {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; color: white;
+        }
+        .hud-box { position: absolute; padding: 15px 25px; background: rgba(0,0,0,0.6); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; }
+        
+        /* Layout richiesto: Distanza e Punti in alto a sinistra */
+        #stats-left { top: 20px; left: 20px; min-width: 150px; }
+        #speed-box { bottom: 20px; right: 20px; text-align: right; min-width: 180px; }
+        
+        .label { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: #00f2ff; font-weight: bold; }
+        .value { font-size: 24px; font-weight: 900; font-family: 'monospace'; display: block; }
+        .small-val { font-size: 18px; color: #ccc; }
+
+        #rev-container { width: 100%; height: 4px; background: #222; margin-top: 8px; }
+        #rev-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #00f2ff, #ff0055); }
+        
+        #overlay {
+            position: absolute; inset: 0; background: rgba(0,0,0,0.9);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            pointer-events: all; z-index: 10; text-align: center;
+        }
+        button {
+            background: #ff0055; color: white; border: none; padding: 15px 50px;
+            font-size: 18px; font-weight: bold; cursor: pointer; border-radius: 5px;
+            box-shadow: 0 0 30px rgba(255, 0, 85, 0.5); transition: 0.3s;
+        }
+        button:hover { transform: scale(1.05); background: #ff2e73; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="stats-left" class="hud-box">
+            <div class="label">Distanza</div>
+            <div id="dist-val" class="value">0 m</div>
+            <div style="margin-top: 10px;" class="label">Punti</div>
+            <div id="score-val" class="small-val">0</div>
+        </div>
+        <div id="speed-box" class="hud-box">
+            <div class="label">Velocità KM/H</div>
+            <div id="speed-val" class="value">0</div>
+            <div id="rev-container"><div id="rev-bar"></div></div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <h1 style="color: white; font-size: 3rem; margin: 0;">APEX VELOCITY 4K</h1>
+        <p style="color: #666; margin-bottom: 30px;">TRAFFICO INFINITO - SCHIVA LE AUTO CONTROMANO<br><b>WASD o FRECCE</b> per guidare.</p>
+        <button onclick="initGame()">ACCENDI IL MOTORE</button>
+    </div>
+
+    <canvas id="screen"></canvas>
+
+<script>
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d', { alpha: false });
+const scoreEl = document.getElementById('score-val');
+const distEl = document.getElementById('dist-val');
+const speedEl = document.getElementById('speed-val');
+const revBar = document.getElementById('rev-bar');
+const overlay = document.getElementById('overlay');
+
+let dpr = window.devicePixelRatio || 1;
+const GAME_WIDTH = 800; 
+let roadMargin = 0;
+let particles = [];
+
+const state = {
+    running: false,
+    score: 0,
+    distance: 0,
+    speed: 0,
+    maxSpeed: 23,
+    roadOffset: 0,
+    playerX: 0,
+    playerY: 0,
+    tilt: 0
+};
+
+const keys = {};
+window.onkeydown = (e) => keys[e.code] = true;
+window.onkeyup = (e) => keys[e.code] = false;
+
+function resize() {
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.scale(dpr, dpr);
+    roadMargin = (window.innerWidth - GAME_WIDTH) / 2;
+    state.playerX = window.innerWidth / 2;
+    state.playerY = window.innerHeight - 150;
+}
+window.addEventListener('resize', resize);
+resize();
+
+class Vehicle {
+    constructor() { 
+        this.reset(); 
+    }
+
+    reset() {
+        this.w = 55; 
+        this.h = 100;
+        
+        // Sceglie una delle 4 corsie in modo casuale
+        this.lane = Math.floor(Math.random() * 4); 
+        this.x = roadMargin + 140 + (this.lane * 140);
+        
+        // Corsie 0 e 1: Auto che vengono CONTRO (Contromano)
+        // Corsie 2 e 3: Auto che vanno nello STESSO SENSO
+        this.isComingAgainst = this.lane < 2; 
+        
+        // Posiziona l'auto casualmente sopra lo schermo per farla apparire dopo
+        this.y = -Math.random() * 2000 - 500; 
+        
+        // Velocità variabile: le auto contromano sembrano più veloci per la velocità relativa
+        this.speed = this.isComingAgainst ? (5 + Math.random() * 5) : (2 + Math.random() * 3);
+        
+        // Colore casuale per ogni nuova auto rigenerata
+        const colors = ['#3498db', '#e74c3c', '#f1c40f', '#95a5a6', '#2ecc71', '#ffffff'];
+        this.color = colors[Math.floor(Math.random() * colors.length)];
+    }
+
+    update(playerSpeed) {
+        // Logica di movimento infinito
+        if (this.isComingAgainst) {
+            // Se viene contro, sommiamo la tua velocità alla sua
+            this.y += (this.speed + playerSpeed);
+        } else {
+            // Se va nello stesso senso, si muove in base a quanto sei più veloce tu
+            this.y += (this.speed - playerSpeed);
+        }
+
+        // IL CUORE DELL'INFINITO:
+        // Se l'auto supera il bordo inferiore dello schermo (+200px di margine)
+        // chiamiamo reset() per farla rinascere in alto come se fosse una nuova auto.
+        if (this.y > window.innerHeight + 200) {
+            this.reset();
+        } 
+        
+        // Se rallenti troppo e le auto nello stesso senso ti distanziano troppo in alto
+        else if (this.y < -3000) {
+            this.reset();
+        }
+    }
+
+    draw() {
+        // Disegno del veicolo sul canvas
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x - this.w/2, this.y, this.w, this.h);
+        
+        // Luci anteriori/posteriori per realismo
+        ctx.fillStyle = this.isComingAgainst ? "#fff" : "#f00";
+        let lightY = this.isComingAgainst ? this.y : this.y + this.h - 5;
+        ctx.fillRect(this.x - this.w/2 + 5, lightY, 12, 5);
+        ctx.fillRect(this.x + this.w/2 - 17, lightY, 12, 5);
+    }
+}
+
+// Inizializzazione dell'array dei veicoli (es. 7 auto contemporanee)
+// Una volta create, queste 7 auto continueranno a resettarsi all'infinito.
+let vehicles = Array.from({length: 7}, () => new Vehicle());
+
+function createSpark(x, y) {
+    for(let i=0; i<4; i++) {
+        particles.push({ x, y, vx: (Math.random()-0.5)*12, vy: (Math.random()-0.5)*12, life: 1 });
+    }
+}
+
+function updatePhysics() {
+    if (!state.running) return;
+
+    // Input Verticale (W/S)
+    if (keys['KeyW'] || keys['ArrowUp']) state.speed += 0.25;
+    else if (keys['KeyS'] || keys['ArrowDown']) state.speed -= 0.6;
+    else state.speed *= 0.99;
+
+    state.speed = Math.max(0, Math.min(state.speed, state.maxSpeed));
+    state.roadOffset += state.speed;
+    state.distance += state.speed / 15; // Calcolo distanza progressiva
+
+    // Input Orizzontale (A/D)
+    if (state.speed > 0.5) {
+        if (keys['KeyA'] || keys['ArrowLeft']) { 
+            state.playerX -= 9; 
+            state.tilt = -0.2; 
+        } else if (keys['KeyD'] || keys['ArrowRight']) { 
+            state.playerX += 9; 
+            state.tilt = 0.2; 
+        } else { 
+            state.tilt *= 0.85; 
+        }
+    }
+
+    // Limiti Muri
+    const leftWall = roadMargin + 100;
+    const rightWall = roadMargin + GAME_WIDTH - 100;
+    if (state.playerX < leftWall) { 
+        state.playerX = leftWall; 
+        state.speed *= 0.8; 
+        createSpark(state.playerX, state.playerY + 20); 
+    }
+    if (state.playerX > rightWall) { 
+        state.playerX = rightWall; 
+        state.speed *= 0.8; 
+        createSpark(state.playerX, state.playerY + 20); 
+    }
+
+    state.score += Math.floor(state.speed / 2);
+}
+
+function draw() {
+    ctx.fillStyle = "#111"; // Colore asfalto
+    ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+    // Bordo strada (Erba/Ghiaia)
+    ctx.fillStyle = "#050505";
+    ctx.fillRect(0, 0, roadMargin + 100, window.innerHeight);
+    ctx.fillRect(roadMargin + GAME_WIDTH - 100, 0, window.innerWidth, window.innerHeight);
+
+    // Linee corsie infinite
+    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.setLineDash([60, 100]);
+    ctx.lineDashOffset = -state.roadOffset;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for(let i=1; i<4; i++) {
+        ctx.moveTo(roadMargin + 100 + (i * 150), 0);
+        ctx.lineTo(roadMargin + 100 + (i * 150), window.innerHeight);
+    }
+    ctx.stroke();
+
+    // Gestione Traffico
+    vehicles.forEach(v => {
+        v.update(state.speed);
+        v.draw();
+        
+        // Collisione precisa con le auto
+        if (Math.abs(v.x - state.playerX) < 45 && Math.abs(v.y - state.playerY) < 80) {
+            state.running = false;
+            overlay.style.display = 'flex';
+            overlay.innerHTML = `<h1>GAME OVER</h1><p style="color:#aaa">Hai percorso ${Math.floor(state.distance)} metri</p><button onclick="location.reload()">RIPROVA</button>`;
+        }
+    });
+
+    // Moto Giocatore
+    ctx.save();
+    ctx.translate(state.playerX, state.playerY);
+    ctx.rotate(state.tilt);
+    
+    // Ombra moto
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fillRect(-10, 10, 30, 70);
+
+    // Scocca moto
+    ctx.fillStyle = "#ff0055";
+    ctx.shadowBlur = 20; ctx.shadowColor = "#ff0055";
+    ctx.fillRect(-15, -35, 30, 70);
+    
+    // Dettaglio Pilota
+    ctx.fillStyle = "#000";
+    ctx.fillRect(-10, -5, 20, 25);
+    ctx.restore();
+
+    // Effetti Scintille
+    particles = particles.filter(p => p.life > 0);
+    particles.forEach(p => {
+        p.x += p.vx; p.y += p.vy; p.life -= 0.04;
+        ctx.fillStyle = `rgba(0, 242, 255, ${p.life})`;
+        ctx.fillRect(p.x, p.y, 3, 3);
+    });
+
+    // Aggiornamento UI
+    scoreEl.innerText = state.score.toLocaleString();
+    distEl.innerText = Math.floor(state.distance) + " m";
+    speedEl.innerText = Math.floor(state.speed * 16);
+    revBar.style.width = (state.speed / state.maxSpeed * 100) + "%";
+
+    if (state.running) {
+        updatePhysics();
+        requestAnimationFrame(draw);
+    }
+}
+
+function initGame() {
+    overlay.style.display = 'none';
+    state.running = true;
+    state.score = 0;
+    state.distance = 0;
+    state.speed = 0;
+    // Crea le prime auto
+    vehicles = Array.from({length: 7}, () => new Vehicle());
+    draw();
+}
+</script>
+</body>
+</html>

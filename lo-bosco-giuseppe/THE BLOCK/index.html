@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>THE BLOCK | Terminal Interface</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;900&family=Quantico:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --neon-cyan: #00f2ff;
+            --neon-red: #ff0055;
+            --dark-void: #05050b;
+            --platform-gray: #888888;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background-color: var(--dark-void); color: white; font-family: 'Quantico', sans-serif; overflow: hidden; }
+
+        /* SCHERMATA INIZIALE CON LUCE DIAGONALE */
+        #start-screen {
+            position: absolute; inset: 0; z-index: 200;
+            display: flex; justify-content: center; align-items: center;
+            background: linear-gradient(135deg, #0a0a14 0%, #000 50%, #0a0a14 100%);
+            overflow: hidden;
+        }
+
+        #start-screen::before {
+            content: '';
+            position: absolute; top: -100%; left: -100%; width: 300%; height: 300%;
+            background: linear-gradient(135deg, transparent 45%, rgba(0, 242, 255, 0.03) 50%, transparent 55%);
+            animation: sweep 10s infinite linear;
+            pointer-events: none;
+        }
+
+        @keyframes sweep {
+            0% { transform: translate(20%, -20%); }
+            100% { transform: translate(-20%, 20%); }
+        }
+
+        .terminal-container {
+            width: 90%; max-width: 850px; padding: 40px;
+            background: rgba(5, 5, 11, 0.9);
+            border: 1px solid rgba(0, 242, 255, 0.1);
+            text-align: center; position: relative;
+            backdrop-filter: blur(15px);
+            z-index: 5;
+        }
+
+        .terminal-btn {
+            background: transparent; border: 1px solid var(--neon-cyan);
+            color: var(--neon-cyan); padding: 15px 40px;
+            font-family: 'Orbitron'; font-size: 1.1rem; letter-spacing: 4px;
+            cursor: pointer; transition: 0.3s; margin-top: 20px;
+        }
+
+        .terminal-btn:hover {
+            background: var(--neon-cyan); color: #000;
+            box-shadow: 0 0 30px var(--neon-cyan);
+        }
+
+        /* SELETTORE LIVELLI */
+        .level-selector {
+            display: flex; flex-direction: column; align-items: center;
+            margin: 20px 0; gap: 5px;
+        }
+
+        .arrow-btn {
+            background: none; border: none; color: var(--neon-cyan);
+            font-size: 2rem; cursor: pointer; transition: 0.2s;
+        }
+
+        .arrow-btn:hover { transform: scale(1.2); text-shadow: 0 0 10px var(--neon-cyan); }
+
+        #level-display {
+            font-family: 'Orbitron'; font-size: 1.8rem; letter-spacing: 5px;
+            padding: 10px 30px; border: 1px solid #222; min-width: 280px;
+        }
+
+        /* BARRA DI PROGRESSO */
+        #progress-container {
+            position: absolute; top: 80px; left: 50%; transform: translateX(-50%);
+            width: 400px; height: 4px; background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1); display: none; z-index: 60;
+        }
+        #progress-bar { width: 0%; height: 100%; background: var(--neon-cyan); box-shadow: 0 0 15px var(--neon-cyan); }
+
+        /* GAME LAYOUT */
+        #game-viewport {
+            position: relative; width: 100vw; height: 75vh;
+            background: linear-gradient(to bottom, #1a0633 0%, #4d1226 100%);
+            border-bottom: 4px solid #111; overflow: hidden;
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+
+        .hud {
+            position: absolute; top: 20px; left: 20px; right: 20px;
+            display: flex; justify-content: space-between; z-index: 50;
+        }
+
+        .stats-box { 
+            background: rgba(0,0,0,0.8); padding: 10px 20px; 
+            border-left: 3px solid var(--neon-cyan); font-size: 0.9rem;
+        }
+
+        #death-screen {
+            position: absolute; inset: 0; background: rgba(0,0,0,0.9);
+            display: none; flex-direction: column; justify-content: center;
+            align-items: center; z-index: 100; backdrop-filter: blur(8px);
+        }
+
+        .game-footer {
+            height: 25vh; background: #000; display: grid;
+            grid-template-columns: 1fr 2fr 1fr; padding: 0 5%;
+            align-items: center; border-top: 1px solid #222;
+        }
+
+        .command-hint {
+            border: 1px solid #222; padding: 15px; text-align: center;
+            font-size: 0.8rem; color: #888; letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen">
+        <div class="terminal-container">
+            <header>
+                <h1 style="font-family: 'Orbitron'; font-size: 3.5rem; letter-spacing: 10px;">THE <span style="color:var(--neon-cyan)">BLOCK</span></h1>
+            </header>
+            
+            <div class="level-selector">
+                <button class="arrow-btn" onclick="changeLevel(1)">▲</button>
+                <div id="level-display">TUTORIAL</div>
+                <button class="arrow-btn" onclick="changeLevel(-1)">▼</button>
+            </div>
+
+            <button onclick="startGame()" class="terminal-btn">GIOCA</button>
+        </div>
+    </div>
+
+    <div class="hud">
+        <div class="stats-box">SCORE: <span id="score" style="color:var(--neon-cyan)">0</span></div>
+        <div class="stats-box">OBJ: <span id="level-name" style="color:var(--neon-cyan)">TUTORIAL</span></div>
+    </div>
+
+    <div id="game-viewport">
+        <div id="progress-container"><div id="progress-bar"></div></div>
+        <canvas id="gameCanvas"></canvas>
+        <div id="death-screen">
+            <h1 style="font-family: 'Orbitron'; font-size: 3rem; color: var(--neon-red); margin-bottom: 10px;">GAME OVER</h1>
+            <p id="final-stats" style="margin-bottom: 30px; letter-spacing: 2px;"></p>
+            <div style="display: flex; gap: 20px;">
+                <button class="terminal-btn" onclick="resetGame()" style="font-size: 0.8rem;">RIPROVA</button>
+                <button class="terminal-btn" onclick="goToMenu()" style="font-size: 0.8rem; border-color: #fff; color: #fff;">MENU</button>
+            </div>
+        </div>
+    </div>
+
+    <footer class="game-footer">
+        <div>
+            <p style="font-family: 'Orbitron'; font-weight: 900;">THE <span style="color:var(--neon-cyan)">BLOCK</span></p>
+            <p style="font-size: 0.6rem; color: #444;">SALTA PIÙ CHE PUOI!! </p>
+        </div>
+        
+        <div class="command-hint">
+            <span style="color: var(--neon-cyan)">[SPACE]</span> SALTO &nbsp;&nbsp; | &nbsp;&nbsp; 
+            <span style="color: var(--neon-cyan)">[SHIFT]</span> SCIVOLA
+        </div>
+
+        <div style="text-align: right; font-size: 0.7rem; color: #555;">
+            DESIGN BY TERMINAL_OS<br>2026 REBOOT
+        </div>
+    </footer>
+
+    <div id="victory-screen" style="display: none; position: absolute; inset: 0; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: center; align-items: center; z-index: 150; backdrop-filter: blur(10px); border: 2px solid var(--neon-cyan);">
+    <div style="text-align: center; padding: 40px; border: 1px solid rgba(0, 242, 255, 0.3); background: rgba(5, 5, 11, 0.95);">
+        <h1 style="font-family: 'Orbitron'; font-size: 3.5rem; color: var(--neon-cyan); text-shadow: 0 0 20px var(--neon-cyan); margin-bottom: 10px;">MISSION COMPLETE</h1>
+        <p id="victory-stats" style="font-family: 'Quantico'; letter-spacing: 5px; color: #fff; margin-bottom: 30px; border-bottom: 1px solid #222; padding-bottom: 20px;"></p>
+        
+        <div style="display: flex; gap: 20px; justify-content: center;">
+            <button class="terminal-btn" onclick="goToMenu()" style="font-size: 0.9rem;">TORNA AL MENU</button>
+            <button class="terminal-btn" id="next-lvl-btn" style="font-size: 0.9rem; background: var(--neon-cyan); color: #000;">PROSSIMO LIVELLO</button>
+        </div>
+    </div>
+</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const levelNameEl = document.getElementById('level-name');
+        const deathScreen = document.getElementById('death-screen');
+        const startScreen = document.getElementById('start-screen');
+        const progBar = document.getElementById('progress-bar');
+        const progCont = document.getElementById('progress-container');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight * 0.75;
+
+        // Configurazione Livelli
+        let selectedIndex = 0;
+       const levels = [
+    { name: "TUTORIAL", infinite: true, speed: 12, target: Infinity }, // Da 8 a 12
+    { name: "LIVELLO 01", infinite: false, speed: 13, target: 500 },  // Da 9 a 13
+    { name: "LIVELLO 02", infinite: false, speed: 15, target: 800 },  // Da 11 a 15
+    { name: "LIVELLO 03", infinite: false, speed: 18, target: 1200 } // Da 13 a 18
+];
+
+        let score = 0, frame = 0, gameSpeed = 9;
+        let gameActive = false;
+        let obstacles = [];
+
+        const player = {
+            x: 150, y: 0, w: 50, h: 60,
+            originalH: 60, dy: 0, jumpForce: 17,
+            gravity: 0.8, grounded: false, isCrouching: false,
+            color: '#00f2ff'
+        };
+
+        class Obstacle {
+            constructor(type, customW) {
+                this.type = type;
+                this.x = canvas.width;
+                this.w = customW || 50;
+
+        switch(type) {
+            case 'ground':
+                this.h = 70; 
+                this.y = canvas.height - this.h;
+                this.color = '#ff0055';
+                // Se sono più triangoli, la larghezza totale aumenta
+                if(this.count > 1) this.w = 45 * this.count; 
+                break;
+                    case 'air':
+                        this.w = 40; this.h = canvas.height - 45;
+                        this.y = 0; this.color = '#00f2ff';
+                        break;
+                    case 'platform':
+                        this.w = 250; this.h = 15;
+                        const hts = [canvas.height - 145, canvas.height - 165, canvas.height - 155 ];
+                        this.y = hts[Math.floor(Math.random() * hts.length)];
+                        this.color = '#888888';
+                        break;
+                }
+            }
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+                if (this.type === 'ground') {
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, canvas.height);
+                    ctx.lineTo(this.x + this.w/2, this.y);
+                    ctx.lineTo(this.x + this.w, canvas.height);
+                    ctx.fill();
+                } else {
+                    ctx.fillRect(this.x, this.y, this.w, this.h);
+                    if(this.type === 'platform') {
+                        ctx.fillStyle = "#fff"; ctx.fillRect(this.x, this.y, this.w, 4);
+                    }
+                }
+                ctx.shadowBlur = 0;
+            }
+            update() { this.x -= gameSpeed; this.draw(); }
+        }
+
+        function changeLevel(dir) {
+            selectedIndex = (selectedIndex - dir + levels.length) % levels.length;
+            document.getElementById('level-display').innerText = levels[selectedIndex].name;
+        }
+
+        function startGame() {
+            startScreen.style.display = 'none';
+            resetGame();
+        }
+
+        function goToMenu() {
+            gameActive = false;
+            deathScreen.style.display = 'none';
+            startScreen.style.display = 'flex';
+        }
+
+        function resetGame() {
+            const conf = levels[selectedIndex];
+            score = 0; frame = 0;
+            gameSpeed = conf.speed;
+            obstacles = []; gameActive = true;
+            player.y = canvas.height - 60; player.dy = 0;
+            scoreEl.innerText = "0";
+            levelNameEl.innerText = conf.name;
+            deathScreen.style.display = 'none';
+            progCont.style.display = conf.infinite ? 'none' : 'block';
+            progBar.style.width = '0%';
+            animate();
+        }
+
+        window.addEventListener('keydown', e => {
+            if ((e.code === 'Space' || e.code === 'ArrowUp') && player.grounded) {
+                player.dy = -player.jumpForce; player.grounded = false;
+            }
+            if (e.code === 'ShiftLeft' || e.code === 'ArrowDown') {
+                player.isCrouching = true; player.h = player.originalH / 2;
+            }
+        });
+
+        window.addEventListener('keyup', e => {
+            if (e.code === 'ShiftLeft' || e.code === 'ArrowDown') {
+                player.isCrouching = false; player.h = player.originalH;
+            }
+        });
+
+        function victory() {
+    gameActive = false;
+    const victoryScreen = document.getElementById('victory-screen');
+    const victoryStats = document.getElementById('victory-stats');
+    const nextBtn = document.getElementById('next-lvl-btn');
+    const currentConf = levels[selectedIndex];
+
+    // Mostra il layout
+    victoryScreen.style.display = 'flex';
+    victoryStats.innerText = `${currentConf.name} SUPERATO // SCORE: ${score}`;
+
+    // Gestione pulsante "Prossimo Livello"
+    if (selectedIndex < levels.length - 1) {
+        nextBtn.style.display = 'inline-block';
+        nextBtn.onclick = () => {
+            victoryScreen.style.display = 'none';
+            selectedIndex++; // Passa al livello successivo
+            document.getElementById('level-display').innerText = levels[selectedIndex].name;
+            resetGame();
+        };
+    } else {
+        // Se è l'ultimo livello, nascondi il tasto "Prossimo"
+        nextBtn.style.display = 'none';
+    }
+}
+
+// Assicurati che nel tuo goToMenu() venga nascosto anche il victory-screen
+function goToMenu() {
+    gameActive = false;
+    document.getElementById('death-screen').style.display = 'none';
+    document.getElementById('victory-screen').style.display = 'none'; // Aggiungi questa riga
+    document.getElementById('start-screen').style.display = 'flex';
+}
+
+        function animate() {
+    if (!gameActive) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    frame++;
+
+    const conf = levels[selectedIndex];
+
+    // 1. GESTIONE PROGRESSO E VITTORIA
+    if (!conf.infinite) {
+        let progress = (score / conf.target) * 100;
+        progBar.style.width = Math.min(progress, 100) + "%";
+        
+        if (score >= conf.target) {
+            victory(); 
+            return;
+        }
+    }
+
+    // 2. FISICA PLAYER
+    player.dy += player.gravity;
+    player.y += player.dy;
+
+    let onAnySurface = false;
+    if (player.y + player.h > canvas.height) {
+        player.y = canvas.height - player.h; 
+        player.dy = 0;
+        player.grounded = true; 
+        onAnySurface = true;
+    }
+
+    // 3. DISEGNO PLAYER
+    ctx.fillStyle = player.color;
+    ctx.shadowBlur = 20; ctx.shadowColor = player.color;
+    ctx.fillRect(player.x, player.y, player.w, player.h);
+    ctx.shadowBlur = 0;
+
+    // 4. GENERAZIONE OSTACOLI (LOGICA FISSA CON SEED)
+    let spawnRate = conf.infinite ? 90 : Math.max(35, 80 - (selectedIndex * 10));
+
+    if (frame % spawnRate === 0) {
+        let seed = Math.sin(frame + selectedIndex * 1000) * 10000;
+        let pseudoRand = seed - Math.floor(seed);
+
+        if (conf.name === "TUTORIAL") {
+            // Nel tutorial punte singole o piattaforme
+            if (pseudoRand < 0.6) obstacles.push(new Obstacle('ground', 50, 1));
+            else obstacles.push(new Obstacle('platform'));
+        } else {
+            // LIVELLI: Logica punte multiple (2 o 3)
+            if (pseudoRand < 0.40) {
+                // Se pseudoRand è basso fa 3 punte, altrimenti 2
+                let count = pseudoRand < 0.20 ? 3 : 2;
+                obstacles.push(new Obstacle('ground', null, count));
+            } else if (pseudoRand < 0.65) {
+                obstacles.push(new Obstacle('air'));
+            } else {
+                // Piattaforma strategica con trappola sotto
+                let plat = new Obstacle('platform');
+                obstacles.push(plat);
+                setTimeout(() => {
+                    if (gameActive) {
+                        let trap = new Obstacle('ground', 230, 1); // Punta larga singola sotto scala
+                        trap.x = plat.x + 30;
+                        obstacles.push(trap);
+                    }
+                }, 120);
+            }
+        }
+    }
+
+    // 5. AGGIORNAMENTO OSTACOLI E COLLISIONI
+    obstacles.forEach((obs, index) => {
+        obs.update();
+        
+        if (obs.type === 'platform') {
+            // Collisione Piattaforma (solo se si cade sopra)
+            if (player.x < obs.x + obs.w && player.x + player.w > obs.x &&
+                player.y + player.h > obs.y && player.y + player.h < obs.y + obs.h + player.dy + 5 && player.dy >= 0) {
+                player.y = obs.y - player.h; 
+                player.dy = 0;
+                player.grounded = true; 
+                onAnySurface = true;
+            }
+        } else {
+            // Collisione Mortale (Punte o Laser)
+            let hit = 12; // Tolleranza per rendere il gioco meno frustrante
+            if (player.x + hit < obs.x + obs.w && player.x + player.w - hit > obs.x &&
+                player.y + hit < obs.y + obs.h && player.y + player.h - hit > obs.y) {
+                gameActive = false;
+                deathScreen.style.display = 'flex';
+                document.getElementById('final-stats').innerText = `SCORE: ${score}`;
+            }
+        }
+
+        // Rimozione ostacoli e punteggio
+        if (obs.x + obs.w < 0) { 
+            obstacles.splice(index, 1); 
+            score += 10; 
+            scoreEl.innerText = score; 
+        }
+    });
+
+    if (!onAnySurface) player.grounded = false;
+    
+    // Incremento velocità progressivo (opzionale, per i livelli numerati)
+    if (score > 0 && score % 100 === 0 && frame % 60 === 0) {
+        gameSpeed += 0.2;
+    }
+
+    requestAnimationFrame(animate);
+}
+    </script>
+</body>
+</html>
